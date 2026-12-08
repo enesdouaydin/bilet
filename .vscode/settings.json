@@ -1,0 +1,8 @@
+{
+  "[go]": { "editor.formatOnSave": true },
+  "[typescript]": { "editor.defaultFormatter": "esbenp.prettier-vscode", "editor.formatOnSave": true },
+  "[typescriptreact]": { "editor.defaultFormatter": "esbenp.prettier-vscode", "editor.formatOnSave": true },
+  "files.associations": { "*.css": "tailwindcss" },
+  "files.eol": "\n",
+  "files.exclude": { "backend/tmp": true }
+}

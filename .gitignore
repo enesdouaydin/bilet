@@ -1,9 +1,5 @@
-# Python
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-.ruff_cache/
+# Go (air'in derleme klasoru)
+backend/tmp/
 
 # Node
 node_modules/
@@ -12,5 +8,6 @@ dist/
 # Ortam ve sirlar
 .env
 
-# Isletim sistemi / editor
+# Isletim sistemi
 .DS_Store
+Thumbs.db
