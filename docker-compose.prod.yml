@@ -1,0 +1,58 @@
+# PRODUCTION benzeri ortam: kod image'in icinde, tek kapi Nginx (8080)
+# Calistir: docker compose -p bilet-prod -f docker-compose.prod.yml up -d --build
+x-backend-env: &backend-env
+  DATABASE_URL: postgres://app:app@postgres:5432/tickets?sslmode=disable
+  REDIS_URL: redis://redis:6379/0
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app # gercek ortamda bir secret store'dan gelir
+      POSTGRES_DB: tickets
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d tickets"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment: *backend-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      # distroless imajda curl yok: binary kendi kendini kontrol eder
+      test: ["CMD", "/api", "healthcheck"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build: ./backend
+    entrypoint: ["/worker"]
+    environment: *backend-env
+    depends_on:
+      backend: { condition: service_healthy }
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      backend: { condition: service_healthy }
+
+volumes:
+  pgdata:
