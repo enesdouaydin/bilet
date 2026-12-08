@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+//go:embed schema.sql
 var schema string
 
 func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {

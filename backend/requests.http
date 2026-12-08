@@ -1,0 +1,43 @@
+@base = http://localhost:8000
+
+### Etkinlikler
+GET {{base}}/api/events
+
+### Koltuklar
+GET {{base}}/api/events/1/seats
+
+### 1) Rezervasyon (ayni anahtarla ikinci kez gonder: AYNI cevap gelmeli)
+# @name rez
+POST {{base}}/api/reservations
+Content-Type: application/json
+Idempotency-Key: deneme-anahtari-0001
+
+{"event_id": 1, "seat_ids": [1, 2], "email": "sen@ornek.com"}
+
+### 2) Ayni koltuklar, FARKLI anahtar -> 409
+POST {{base}}/api/reservations
+Content-Type: application/json
+Idempotency-Key: deneme-anahtari-0002
+
+{"event_id": 1, "seat_ids": [1, 2], "email": "baskasi@ornek.com"}
+
+### 3) Ayni anahtar, FARKLI govde -> 422
+POST {{base}}/api/reservations
+Content-Type: application/json
+Idempotency-Key: deneme-anahtari-0001
+
+{"event_id": 1, "seat_ids": [3], "email": "sen@ornek.com"}
+
+### 4) Onayla (1. istegin cevabindaki id)
+POST {{base}}/api/reservations/{{rez.response.body.id}}/confirm
+
+### 5) Sure testi icin yeni rezervasyon (koltuk 20)
+# @name rez2
+POST {{base}}/api/reservations
+Content-Type: application/json
+Idempotency-Key: deneme-anahtari-0005
+
+{"event_id": 1, "seat_ids": [20], "email": "gec@ornek.com"}
+
+### 6) Suresi dolduktan sonra onaylamayi dene -> 410
+POST {{base}}/api/reservations/{{rez2.response.body.id}}/confirm

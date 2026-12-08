@@ -1,3 +1,5 @@
+// Package store: tum veritabani islemleri. HTTP'den habersizdir;
+// hatalari "sentinel" error'lar olarak doner, HTTP katmani bunlari status koduna cevirir.
 package store
 
 import (
@@ -11,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// HoldDuration: bir rezervasyonun odenmeden bekleyebilecegi sure.
 const HoldDuration = 10 * time.Minute
 
 var (
@@ -45,6 +48,7 @@ type ReservationIn struct {
 	Email   string  `json:"email"`
 }
 
+// StoredResponse: idempotency icin saklanan (veya yeni uretilen) cevap.
 type StoredResponse struct {
 	Status int
 	Body   []byte
@@ -82,6 +86,8 @@ func (s *Store) ListSeats(ctx context.Context, eventID int64) ([]Seat, error) {
 	return seats, nil
 }
 
+// CreateReservation koltuklari kilitler ve rezervasyonu olusturur.
+// Ayni idempotency key ile tekrar gelen istekte islemi TEKRAR YAPMAZ, kayitli cevabi doner.
 func (s *Store) CreateReservation(
 	ctx context.Context, key, requestHash string, in ReservationIn,
 ) (StoredResponse, error) {
@@ -89,8 +95,10 @@ func (s *Store) CreateReservation(
 	if err != nil {
 		return StoredResponse{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer tx.Rollback(ctx) // hata ile cikilirsa her sey geri alinir
 
+	// 1) Idempotency anahtarini sahiplen. Ayni anahtarla es zamanli ikinci istek,
+	//    birinci commit olana kadar bu INSERT'te bekler.
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO idempotency_keys (key, request_hash) VALUES ($1, $2)
 		 ON CONFLICT (key) DO NOTHING`, key, requestHash)
@@ -113,6 +121,7 @@ func (s *Store) CreateReservation(
 		return StoredResponse{Status: *status, Body: body}, nil // islemi TEKRAR YAPMA
 	}
 
+	// 2) Koltuklari HEP AYNI SIRADA kilitle (deadlock onlemi)
 	seatIDs := slices.Clone(in.SeatIDs)
 	slices.Sort(seatIDs)
 	seatIDs = slices.Compact(seatIDs)
@@ -138,6 +147,7 @@ func (s *Store) CreateReservation(
 		}
 	}
 
+	// 3) Rezervasyonu olustur, koltuklari tut
 	expires := time.Now().UTC().Add(HoldDuration).Truncate(time.Microsecond)
 	var id string
 	err = tx.QueryRow(ctx,
@@ -153,6 +163,7 @@ func (s *Store) CreateReservation(
 		return StoredResponse{}, err
 	}
 
+	// 4) Cevabi idempotency kaydina AYNI transaction icinde yaz
 	body, err := json.Marshal(Reservation{
 		ID: id, Status: "pending", ExpiresAt: expires, SeatIDs: seatIDs,
 	})
@@ -172,6 +183,7 @@ func (s *Store) CreateReservation(
 	return StoredResponse{Status: 201, Body: body}, nil
 }
 
+// ConfirmReservation sahte odemeyi alir, koltuklari satar ve e-postayi outbox'a yazar.
 func (s *Store) ConfirmReservation(ctx context.Context, id string) (Reservation, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -179,6 +191,7 @@ func (s *Store) ConfirmReservation(ctx context.Context, id string) (Reservation,
 	}
 	defer tx.Rollback(ctx)
 
+	// Satiri kilitle: worker ayni anda expire etmeye calisirsa SKIP LOCKED ile bizi atlar
 	var status, email string
 	var expires time.Time
 	err = tx.QueryRow(ctx,
@@ -194,6 +207,7 @@ func (s *Store) ConfirmReservation(ctx context.Context, id string) (Reservation,
 	newlyConfirmed := false
 	switch {
 	case status == "confirmed":
+		// dogal idempotency: ikinci onay ayni cevabi doner
 	case status == "expired" || !expires.After(time.Now()):
 		return Reservation{}, ErrExpired
 	default:
@@ -220,6 +234,7 @@ func (s *Store) ConfirmReservation(ctx context.Context, id string) (Reservation,
 	}
 
 	if newlyConfirmed {
+		// E-postayi GONDERME, outbox'a yaz (ayni transaction)
 		payload, _ := json.Marshal(map[string]any{
 			"reservation_id": id, "email": email, "seat_ids": seatIDs,
 		})
@@ -236,6 +251,7 @@ func (s *Store) ConfirmReservation(ctx context.Context, id string) (Reservation,
 	return Reservation{ID: id, Status: status, ExpiresAt: expires, SeatIDs: seatIDs}, nil
 }
 
+// ExpireHolds suresi dolan rezervasyonlari dusurur ve koltuklari serbest birakir.
 func (s *Store) ExpireHolds(ctx context.Context) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -278,6 +294,7 @@ type OutboxMessage struct {
 	Payload []byte
 }
 
+// ProcessOutbox islenmemis mesajlari send ile gonderir ve islendi olarak isaretler.
 func (s *Store) ProcessOutbox(ctx context.Context, send func(OutboxMessage) error) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -301,7 +318,7 @@ func (s *Store) ProcessOutbox(ctx context.Context, send func(OutboxMessage) erro
 
 	for _, m := range msgs {
 		if err := send(m); err != nil {
-			return 0, err
+			return 0, err // rollback: mesaj bir sonraki turda tekrar denenir
 		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE outbox SET processed_at = now() WHERE id = $1`, m.ID); err != nil {
