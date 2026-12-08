@@ -1,0 +1,16 @@
+# air: .go dosyasi degisince API'yi yeniden derleyip baslatir
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/api ./cmd/api"
+  entrypoint = ["./tmp/api"]
+  include_ext = ["go", "sql"]
+  exclude_dir = ["tmp"]
+  delay = 500
+  # Windows bind mount'ta dosya olaylari container'a ulasmaz -> polling sart
+  poll = true
+  poll_interval = 500
+
+[log]
+  time = true

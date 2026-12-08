@@ -1,0 +1,80 @@
+# GELISTIRME ortami: kod canli (bind mount), air ile hot reload
+x-backend-env: &backend-env
+  DATABASE_URL: postgres://app:app@postgres:5432/tickets?sslmode=disable
+  REDIS_URL: redis://redis:6379/0
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app # SADECE gelistirme
+      POSTGRES_DB: tickets
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d tickets"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+      target: dev
+    environment: *backend-env
+    volumes:
+      - ./backend:/app
+      - gomod:/go/pkg/mod # indirilen paketler kalici olsun
+      - gobuild:/root/.cache/go-build # derleme cache'i, her restart'ta bastan derlemesin
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 60 # ilk derleme 1-2 dk surebilir
+
+  worker:
+    build:
+      context: ./backend
+      target: dev
+    command: ["go", "run", "./cmd/worker"]
+    environment: *backend-env
+    volumes:
+      - ./backend:/app
+      - gomod:/go/pkg/mod
+      - gobuild:/root/.cache/go-build
+    depends_on:
+      backend: { condition: service_healthy }
+
+  frontend:
+    image: node:22
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    environment:
+      API_TARGET: http://backend:8000
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  gomod:
+  gobuild:
